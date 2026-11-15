@@ -29,6 +29,47 @@ export interface InProcessMapperOptions {
    */
   capabilities: Record<string, unknown>;
   timeoutMs?: number;
+  /**
+   * A worker from {@link prepareInProcessMapper}, already loading the bundle.
+   * Its ownership passes to this call: on failure it is terminated.
+   */
+  prepared?: PreparedMapper;
+}
+
+/** A mapper worker spawned ahead of Chrome being ready. */
+export interface PreparedMapper {
+  readonly worker: Worker;
+  /** The worker's exit code once it has exited (crash, terminate). */
+  readonly exitCode: number | undefined;
+  /** Terminate the worker if it will not be used. Safe to call repeatedly. */
+  dispose(): Promise<void>;
+}
+
+/**
+ * Spawn the mapper worker and start loading the bundle now, so the load
+ * overlaps Chrome's boot. Pass the result to {@link startInProcessMapper}, or
+ * `dispose()` it if the launch does not get that far.
+ */
+export function prepareInProcessMapper(): PreparedMapper {
+  const worker = new Worker(WORKER_SOURCE, {
+    eval: true,
+    workerData: { bundleUrl: mapperBundleUrl() },
+  });
+  // Don't hold the caller's process open; quit() terminates the worker.
+  worker.unref();
+  // Until startInProcessMapper() listens, a worker error must not become an
+  // unhandled 'error' event; the exit is recorded for it instead.
+  worker.on('error', () => {});
+  let exitCode: number | undefined;
+  worker.once('exit', (code) => (exitCode = code));
+  let disposal: Promise<void> | undefined;
+  return {
+    worker,
+    get exitCode() {
+      return exitCode;
+    },
+    dispose: () => (disposal ??= worker.terminate().then(() => undefined)),
+  };
 }
 
 /** Messages between the worker and this thread. BiDi payloads stay JSON text. */
@@ -49,9 +90,20 @@ const { parentPort, workerData } = require('node:worker_threads');
 const post = (m) => parentPort.postMessage(m);
 process.on('unhandledRejection', () => {});
 
-(async () => {
-  const { BidiServer, MapperCdpConnection } = await import(workerData.bundleUrl);
-  const ws = new WebSocket(workerData.cdpWsUrl);
+// Load the bundle as soon as the worker starts: a prepared worker does this
+// while Chrome is still booting. A failed import is reported on 'connect'.
+const bundle = import(workerData.bundleUrl);
+bundle.catch(() => {});
+let onParent = (m) => {
+  if (m.type !== 'connect') return;
+  onParent = () => {};
+  start(m.cdpWsUrl, m.capabilities).catch((err) => post({ type: 'failed', message: String(err && err.message || err) }));
+};
+parentPort.on('message', (m) => onParent(m));
+
+async function start(cdpWsUrl, capabilities) {
+  const { BidiServer, MapperCdpConnection } = await bundle;
+  const ws = new WebSocket(cdpWsUrl);
   await new Promise((resolve, reject) => {
     ws.addEventListener('open', resolve, { once: true });
     ws.addEventListener('error', () => reject(new Error('CDP WebSocket failed to open')), { once: true });
@@ -82,18 +134,18 @@ process.on('unhandledRejection', () => {});
     ''
   );
 
-  parentPort.on('message', (m) => {
+  onParent = (m) => {
     if (m.type === 'bidi') void toMapper(JSON.parse(m.data));
     else if (m.type === 'close') {
       try { server.close(); } finally { cdp.close(); }
     }
-  });
+  };
 
-  toMapper({ id: 0, method: 'session.new', params: { capabilities: { alwaysMatch: workerData.capabilities } } });
+  toMapper({ id: 0, method: 'session.new', params: { capabilities: { alwaysMatch: capabilities } } });
   const reply = await opened;
   if (reply.type === 'error') throw new Error('BiDi session.new failed [' + reply.error + ']: ' + reply.message);
   post({ type: 'ready' });
-})().catch((err) => post({ type: 'failed', message: String(err && err.message || err) }));
+}
 `;
 
 class WorkerMapperTransport implements BiDiTransport {
@@ -160,12 +212,8 @@ export async function startInProcessMapper(
   opts: InProcessMapperOptions
 ): Promise<BiDiTransport> {
   const timeoutMs = opts.timeoutMs ?? BIDI_TIMEOUT_MS;
-  const worker = new Worker(WORKER_SOURCE, {
-    eval: true,
-    workerData: { bundleUrl: mapperBundleUrl(), cdpWsUrl, capabilities: opts.capabilities },
-  });
-  // Don't hold the caller's process open; quit() terminates the worker.
-  worker.unref();
+  const prepared = opts.prepared ?? prepareInProcessMapper();
+  const { worker } = prepared;
   try {
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(
@@ -190,9 +238,14 @@ export async function startInProcessMapper(
       worker.on('message', onMessage);
       worker.on('error', onError);
       worker.on('exit', onExit);
+      if (prepared.exitCode !== undefined) {
+        onExit(prepared.exitCode);
+        return;
+      }
+      worker.postMessage({ type: 'connect', cdpWsUrl, capabilities: opts.capabilities });
     });
   } catch (err) {
-    await worker.terminate().catch(() => {});
+    await prepared.dispose().catch(() => {});
     throw err;
   }
   return new WorkerMapperTransport(worker);

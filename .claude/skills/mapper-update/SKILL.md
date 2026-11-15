@@ -58,8 +58,9 @@ src/lib/bidi/vendor` restores the old one.
 
 `chromeSupport` in the manifest (`minMajor`..`maxMajor`) is the Chrome range
 hybrid launch, the default Chrome launch, trusts. Outside it craftdriver
-silently launches through chromedriver, so a stale `maxMajor` costs speed,
-never correctness. Change it
+launches through chromedriver, the established route, with a one-time notice.
+A stale `maxMajor` gives up hybrid launch on newer Chrome; it does not switch
+those launches to an untested path. Change it
 only with `npm run mapper:chrome-range -- [--min N] [--max N] --source "<what passed>"`,
 and only to majors the hybrid gates passed on.
 

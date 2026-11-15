@@ -175,10 +175,15 @@ export async function launchChrome(opts: ChromeLaunchOptions): Promise<LaunchedC
   }
 
   const removeProfile = () => {
-    if (userDataDir) {
-      // Helper processes can keep writing into the profile for a moment after
-      // the browser process exits.
+    if (!userDataDir) return;
+    // Helper processes can keep writing into the profile for a moment after
+    // the browser process exits. On Windows they can also hold it locked past
+    // the retries (EPERM/EBUSY); close() must not fail for that, and the late
+    // sweep in close() gets another chance.
+    try {
       fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    } catch {
+      // best effort
     }
   };
 

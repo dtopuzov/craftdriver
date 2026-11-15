@@ -20,7 +20,11 @@ import { isChromeDriverVersionMismatch } from './builder.js';
 import { CraftdriverError, ErrorCode } from './errors.js';
 import { VERSION_PROBE_TIMEOUT_MS } from './timing.js';
 import type { BiDiTransport } from './bidi/transport.js';
-import { startInProcessMapper } from './bidi/inProcessMapper.js';
+import {
+  prepareInProcessMapper,
+  startInProcessMapper,
+  type PreparedMapper,
+} from './bidi/inProcessMapper.js';
 import manifest from './bidi/vendor/chromium-bidi-mapper.manifest.json' with { type: 'json' };
 import type { WebDriverEndpoint } from './types.js';
 
@@ -112,28 +116,71 @@ export function chooseChromeLaunchPath(input: ChromeLaunchRouteInput): ChromeLau
 
 /**
  * The hybrid path does not apply to this launch (Chrome outside the verified
- * range, no Chrome binary to launch). Expected, so the fallback is silent.
+ * range, no Chrome binary to launch). Not a bug, so no "please report".
  */
-export class HybridUnavailableError extends Error {}
+export class HybridUnavailableError extends Error {
+  /**
+   * @param hint What the user can do about it. When set, the fallback prints
+   *   a one-time notice, because the user did not choose it (an unverified
+   *   Chrome version, no Chrome found). Without it (a repeat of an earlier
+   *   failure) the fallback stays quiet.
+   */
+  constructor(
+    message: string,
+    readonly hint?: string
+  ) {
+    super(message);
+  }
+}
+
+/** Remediation for a Chrome outside the verified range. */
+const VERSION_HINT =
+  `A craftdriver release that verifies this Chrome version restores hybrid launch. ` +
+  `${CHROME_LAUNCH_MODE_ENV}=chromedriver chooses chromedriver and silences this; ` +
+  `${CHROME_LAUNCH_MODE_ENV}=hybrid bypasses the version check (unverified).`;
+
+/** Remediation when Chrome did not report its version in time. */
+const UNKNOWN_VERSION_HINT =
+  `Chrome's DevTools endpoint did not report a version, so hybrid launch could not be verified. ` +
+  `${CHROME_LAUNCH_MODE_ENV}=chromedriver chooses chromedriver and silences this; ` +
+  `${CHROME_LAUNCH_MODE_ENV}=hybrid bypasses the version check (unverified).`;
+
+/** Remediation when no Chrome/Chromium installation was found. */
+const NO_BINARY_HINT =
+  `Set browserPath or CRAFTDRIVER_CHROME_PATH to a Chrome/Chromium binary to use hybrid launch, ` +
+  `or ${CHROME_LAUNCH_MODE_ENV}=chromedriver to choose chromedriver and silence this.`;
 
 const notices = new Set<string>();
 
+function noticeOnce(text: string): void {
+  if (notices.has(text)) return;
+  notices.add(text);
+  process.stderr.write(text);
+}
+
 /**
- * Report a fallback to chromedriver. Expected ones only show with
- * `CRAFTDRIVER_DEBUG=1`; a failed hybrid launch prints once per process.
+ * Report a fallback to chromedriver. Each distinct notice prints once per
+ * process: a failed hybrid launch, and an unavailable hybrid path the user did
+ * not choose (unverified Chrome version, no Chrome found). Fallbacks the user
+ * chose (Firefox, enableBiDi: false, their own profile, ...) never reach here;
+ * `CRAFTDRIVER_DEBUG=1` shows every routing decision.
  */
 export function noticeHybridFallback(err: unknown): void {
   if (err instanceof HybridUnavailableError) {
     debugChromeLaunch(`chromedriver (${err.message})`);
+    if (err.hint) {
+      noticeOnce(
+        `[craftdriver] Launching Chrome through chromedriver instead of hybrid launch: ${err.message}.\n` +
+          `[craftdriver] ${err.hint}\n`
+      );
+    }
     return;
   }
   const message = err instanceof Error ? err.message.split('\n')[0] : String(err);
-  const text =
+  noticeOnce(
     `[craftdriver] Hybrid Chrome launch failed, using chromedriver instead: ${message}\n` +
-    `[craftdriver] Please report this. ${CHROME_LAUNCH_MODE_ENV}=chromedriver skips the hybrid attempt.\n`;
-  if (notices.has(text)) return;
-  notices.add(text);
-  process.stderr.write(text);
+      `[craftdriver] Please report this. ${CHROME_LAUNCH_MODE_ENV}=chromedriver skips the hybrid attempt.\n`
+  );
 }
 
 /** `CRAFTDRIVER_DEBUG=1`: which path a Chrome launch took and why. */
@@ -172,10 +219,13 @@ export interface HybridLaunch {
  * Chrome's major version and its initial tab (the `data:,` page), read before
  * anything else opens targets. Best-effort: undefined fields on failure.
  */
-async function inspectChrome(
-  chrome: LaunchedChrome
+export async function inspectChrome(
+  chrome: Pick<LaunchedChrome, 'debuggerAddress'>,
+  timeoutMs = VERSION_PROBE_TIMEOUT_MS
 ): Promise<{ major?: number; initialTab?: string }> {
-  const signal = AbortSignal.timeout(VERSION_PROBE_TIMEOUT_MS);
+  // One deadline covers both probes, and each is cancelled when it passes. A
+  // failed probe leaves the version unknown, which falls back to chromedriver.
+  const signal = AbortSignal.timeout(timeoutMs);
   const get = async <T>(path: string): Promise<T | undefined> => {
     try {
       const response = await fetch(`http://${chrome.debuggerAddress}${path}`, { signal });
@@ -216,11 +266,15 @@ function checkChromeVersion(major: number | undefined, input: HybridLaunchInput)
   const range = mapperChromeRange();
   const verdict = chromeVersionVerdict(major, range);
   if (verdict === 'unknown') {
-    throw new HybridUnavailableError('could not determine the Chrome version');
+    throw new HybridUnavailableError(
+      'could not determine the Chrome version',
+      UNKNOWN_VERSION_HINT
+    );
   }
   if (verdict === 'older' || verdict === 'newer') {
     throw new HybridUnavailableError(
-      `Chrome ${major} is outside the Chrome versions verified for hybrid launch (${range.min}-${range.max})`
+      `Chrome ${major} is outside the Chrome versions verified for hybrid launch (${range.min}-${range.max})`,
+      VERSION_HINT
     );
   }
 }
@@ -279,7 +333,7 @@ export async function launchHybridChrome(input: HybridLaunchInput): Promise<Hybr
     const message = 'no Chrome/Chromium installation found to launch';
     throw input.forced
       ? new CraftdriverError(ErrorCode.DRIVER_ERROR, `Hybrid Chrome launch: ${message}.`)
-      : new HybridUnavailableError(message);
+      : new HybridUnavailableError(message, NO_BINARY_HINT);
   }
 
   // Before launching anything: a binary seen earlier needs no second launch.
@@ -297,6 +351,9 @@ export async function launchHybridChrome(input: HybridLaunchInput): Promise<Hybr
 
   let chrome: LaunchedChrome | undefined;
   let transport: BiDiTransport | undefined;
+  // The mapper worker loads its bundle while Chrome boots; it connects once
+  // the version check passes. Only launches that got this far pay for it.
+  let prepared: PreparedMapper | undefined = prepareInProcessMapper();
   try {
     chrome = await launchChrome({
       binary,
@@ -309,12 +366,12 @@ export async function launchHybridChrome(input: HybridLaunchInput): Promise<Hybr
     if (major !== undefined) knownMajors.set(binary, major);
     checkChromeVersion(major, input);
 
-    const caps = { unhandledPromptBehavior: input.unhandledPromptBehavior };
-    transport = await startInProcessMapper(chrome.wsUrl, { capabilities: caps });
-
     const endpoint: WebDriverEndpoint = { protocol: 'http', hostname: '127.0.0.1', port: 0 };
     const placeholder = `pending-attach-${crypto.randomUUID()}`;
     const launched = chrome;
+    // The chromedriver attach runs alongside the mapper's startup; both are
+    // separate CDP clients of the running Chrome. If the mapper fails, the
+    // cleanup below stops chromedriver, which ends an attach still in flight.
     const ready = (async () => {
       await serviceStart;
       const attached = await attachChromedriver(
@@ -334,6 +391,11 @@ export async function launchHybridChrome(input: HybridLaunchInput): Promise<Hybr
     ready.catch(() => {});
     endpoint.pendingSession = { placeholder, ready };
 
+    const caps = { unhandledPromptBehavior: input.unhandledPromptBehavior };
+    const handoff = prepared;
+    prepared = undefined; // startInProcessMapper owns it now, failure included.
+    transport = await startInProcessMapper(chrome.wsUrl, { capabilities: caps, prepared: handoff });
+
     return {
       driver: new Driver(endpoint, placeholder),
       transport,
@@ -345,6 +407,7 @@ export async function launchHybridChrome(input: HybridLaunchInput): Promise<Hybr
   } catch (err) {
     if (!input.forced && !(err instanceof HybridUnavailableError)) failedBinaries.add(binary);
     await transport?.close().catch(() => {});
+    await prepared?.dispose().catch(() => {});
     await serviceStart.catch(() => {});
     await input.service.stop().catch(() => {});
     await chrome?.close().catch(() => {});

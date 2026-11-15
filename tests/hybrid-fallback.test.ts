@@ -2,9 +2,10 @@
  * Falling back from hybrid Chrome launch to chromedriver.
  *
  * Contract: a Chrome version or a hybrid-launch failure never fails
- * `Browser.launch`. Outside the verified Chrome range the fallback is silent
- * (`CRAFTDRIVER_DEBUG=1` shows it); a failed hybrid launch prints one notice
- * per process, and later launches skip the failing attempt. The
+ * `Browser.launch`. Outside the verified Chrome range the fallback prints one
+ * notice per process (`CRAFTDRIVER_DEBUG=1` explains every launch); a failed
+ * hybrid launch prints one notice per process, and later launches skip the
+ * failing attempt. The
  * `CRAFTDRIVER_CHROME_LAUNCH_MODE=hybrid` override disables both fallbacks.
  *
  * The verified range (manifest) and the mapper start are mocked, so the
@@ -14,7 +15,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Browser } from '../src';
 import { IS_CHROMIUM } from './utils';
 
-const state = vi.hoisted(() => ({ min: 0, max: 9999, failMapper: false, mapperStarts: 0 }));
+const state = vi.hoisted(() => ({
+  min: 0,
+  max: 9999,
+  failMapper: false,
+  mapperStarts: 0,
+  noChromeFound: false,
+}));
 
 vi.mock('../src/lib/bidi/vendor/chromium-bidi-mapper.manifest.json', async (importOriginal) => {
   const real = (await importOriginal<{ default: Record<string, unknown> }>()).default;
@@ -30,6 +37,16 @@ vi.mock('../src/lib/bidi/vendor/chromium-bidi-mapper.manifest.json', async (impo
         },
       },
     },
+  };
+});
+
+// Hide Chrome from craftdriver's own discovery only; chromedriver still finds it.
+vi.mock('../src/lib/driverManager', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/lib/driverManager')>();
+  return {
+    ...real,
+    findChromeBinary: (...args: Parameters<typeof real.findChromeBinary>) =>
+      state.noChromeFound ? undefined : real.findChromeBinary(...args),
   };
 });
 
@@ -68,7 +85,13 @@ describe.runIf(IS_CHROMIUM)('hybrid launch fallback', () => {
   beforeEach(() => {
     savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
     for (const k of ENV_KEYS) delete process.env[k];
-    Object.assign(state, { min: 0, max: 9999, failMapper: false, mapperStarts: 0 });
+    Object.assign(state, {
+      min: 0,
+      max: 9999,
+      failMapper: false,
+      mapperStarts: 0,
+      noChromeFound: false,
+    });
     stderr = [];
     const write = process.stderr.write.bind(process.stderr);
     vi.spyOn(process.stderr, 'write').mockImplementation((chunk, ...rest) => {
@@ -85,14 +108,21 @@ describe.runIf(IS_CHROMIUM)('hybrid launch fallback', () => {
     }
   });
 
-  it('silently uses chromedriver on a Chrome newer than the verified range', async () => {
+  it('uses chromedriver with one notice on a Chrome newer than the verified range', async () => {
     state.max = 1;
     // First: Chrome is launched before its version is known, then dropped.
     // The second launch knows the version and does not start Chrome again.
     await launchAndCheck('chromedriver');
     await launchAndCheck('chromedriver');
     expect(state.mapperStarts).toBe(0);
-    expect(stderr.filter((l) => l.startsWith('[craftdriver]'))).toEqual([]);
+    const notices = stderr.filter((l) => l.startsWith('[craftdriver]'));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatch(
+      /Launching Chrome through chromedriver instead of hybrid launch: Chrome \d+ is outside the Chrome versions verified for hybrid launch \(0-1\)/
+    );
+    expect(notices[0]).toMatch(/CRAFTDRIVER_CHROME_LAUNCH_MODE=chromedriver chooses chromedriver/);
+    expect(notices[0]).toMatch(/CRAFTDRIVER_CHROME_LAUNCH_MODE=hybrid bypasses the version check/);
+    expect(notices[0]).not.toMatch(/Please report|slower|faster/);
   });
 
   it('uses hybrid by default on a verified Chrome', async () => {
@@ -107,6 +137,9 @@ describe.runIf(IS_CHROMIUM)('hybrid launch fallback', () => {
     });
     await launchAndCheck('chromedriver');
     expect(state.mapperStarts).toBe(0);
+    expect(stderr.filter((l) => l.startsWith('[craftdriver]')).join('')).toMatch(
+      /could not determine the Chrome version\.\n\[craftdriver\] Chrome's DevTools endpoint did not report a version/
+    );
 
     process.env.CRAFTDRIVER_CHROME_LAUNCH_MODE = 'hybrid';
     await launchAndCheck('hybrid');
@@ -115,8 +148,40 @@ describe.runIf(IS_CHROMIUM)('hybrid launch fallback', () => {
     await launchAndCheck('hybrid');
   });
 
-  it('silently uses chromedriver on a Chrome older than the verified range', async () => {
+  it('uses chromedriver with a notice on a Chrome older than the verified range', async () => {
     Object.assign(state, { min: 9998, max: 9999 });
+    await launchAndCheck('chromedriver');
+    const notices = stderr.filter((l) => l.startsWith('[craftdriver]'));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatch(
+      /outside the Chrome versions verified for hybrid launch \(9998-9999\)/
+    );
+  });
+
+  it('uses chromedriver with a notice when no Chrome binary is found', async () => {
+    state.noChromeFound = true;
+    await launchAndCheck('chromedriver');
+    await launchAndCheck('chromedriver');
+    expect(state.mapperStarts).toBe(0);
+    const notices = stderr.filter((l) => l.startsWith('[craftdriver]'));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatch(/no Chrome\/Chromium installation found to launch/);
+    expect(notices[0]).toMatch(/browserPath or CRAFTDRIVER_CHROME_PATH/);
+    // Forcing hybrid cannot help without a binary, so it is not suggested.
+    expect(notices[0]).not.toMatch(/CRAFTDRIVER_CHROME_LAUNCH_MODE=hybrid/);
+  });
+
+  it('throws when the override forces hybrid and no Chrome binary is found', async () => {
+    state.noChromeFound = true;
+    process.env.CRAFTDRIVER_CHROME_LAUNCH_MODE = 'hybrid';
+    await expect(Browser.launch({ browserName: 'chrome' })).rejects.toThrow(
+      /no Chrome\/Chromium installation found/
+    );
+  });
+
+  it('does not notice launches that chose chromedriver', async () => {
+    process.env.CRAFTDRIVER_CHROME_LAUNCH_MODE = 'chromedriver';
+    Object.assign(state, { min: 9996, max: 9997 });
     await launchAndCheck('chromedriver');
     expect(stderr.filter((l) => l.startsWith('[craftdriver]'))).toEqual([]);
   });

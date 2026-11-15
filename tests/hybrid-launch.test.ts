@@ -24,6 +24,7 @@ import type { BiDiTransport } from '../src/lib/bidi/transport';
 import {
   chooseChromeLaunchPath,
   chromeVersionVerdict,
+  inspectChrome,
   mapperChromeRange,
   type ChromeLaunchRouteInput,
 } from '../src/lib/hybridLaunch';
@@ -98,6 +99,49 @@ describe('chrome launch routing', () => {
     expect((err as Error).message).toMatch(
       /CRAFTDRIVER_CHROME_LAUNCH_MODE must be 'chromedriver' or 'hybrid'/
     );
+  });
+});
+
+describe('Chrome inspection probes', () => {
+  it('give up on a DevTools endpoint that accepts but never answers', async () => {
+    const held: http.ServerResponse[] = [];
+    const server = http.createServer((_req, res) => held.push(res));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const start = Date.now();
+      const result = await inspectChrome({ debuggerAddress: `127.0.0.1:${port}` }, 200);
+      expect(result).toEqual({ major: undefined, initialTab: undefined });
+      expect(Date.now() - start).toBeLessThan(2_000);
+    } finally {
+      for (const res of held) res.destroy();
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it('read the major and the single initial tab', async () => {
+    const server = http.createServer((req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        req.url === '/json/version'
+          ? JSON.stringify({ Browser: 'HeadlessChrome/157.0.8103.51' })
+          : JSON.stringify([
+              { id: 'TAB1', type: 'page' },
+              { id: 'W', type: 'service_worker' },
+            ])
+      );
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address() as AddressInfo;
+    try {
+      expect(await inspectChrome({ debuggerAddress: `127.0.0.1:${port}` })).toEqual({
+        major: 157,
+        initialTab: 'TAB1',
+      });
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
   });
 });
 
