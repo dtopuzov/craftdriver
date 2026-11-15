@@ -10,7 +10,9 @@
  *   node scripts/mapper/update.mjs --check-only [--json]
  *
  * Exit codes:
- *   0   done / up to date / (--check-only) clean update
+ *   0   done / up to date / (--check-only) clean build: bundle builds and its
+ *       API matches. --check-only runs no browser gates; it does not show
+ *       the update works at runtime.
  *   1   error (network, bad arguments)
  *   10  (--status) an update is available
  *   20  build guard failed (new bundled package, zod/devtools-protocol, size, missing export)
@@ -258,6 +260,12 @@ function upstreamCommits(oldVersion, newVersion) {
 
 async function update(target, opts) {
   const { current, built } = await prepare(target, opts);
+  // Compare licences against the committed vendor files before overwriting them.
+  const licencesChanged = compareWithVendor(
+    Object.fromEntries(Object.entries(built.files).filter(([n]) => n.startsWith('LICENSE.')))
+  ).length
+    ? 'yes'
+    : 'no';
   writeVendor(built.files);
   step('write', `src/lib/bidi/vendor/ (${built.manifest.chromiumBidi.version})`);
 
@@ -271,7 +279,12 @@ async function update(target, opts) {
   }
   step('bundle', 'tests/mapper-bundle.test.ts passed');
 
-  const gates = ['tests/chrome-launcher.test.ts', 'tests/hybrid-launch.test.ts'];
+  const gates = [
+    'tests/chrome-launcher.test.ts',
+    'tests/hybrid-launch.test.ts',
+    'tests/hybrid-fallback.test.ts',
+    'tests/hybrid-fallback-init.test.ts',
+  ];
   const gatesOk = simulatedFailure
     ? simulatedFailure !== EXIT.gates
     : await runVitest(gates, { needsServer: true });
@@ -281,11 +294,6 @@ async function update(target, opts) {
   }
   step('gates', `${gates.join(', ')} passed`);
 
-  const licencesChanged = compareWithVendor(
-    Object.fromEntries(Object.entries(built.files).filter(([n]) => n.startsWith('LICENSE.')))
-  ).length
-    ? 'yes'
-    : 'no';
   const oldVersion = current.chromiumBidi.version;
   const newVersion = built.manifest.chromiumBidi.version;
   const delta = built.manifest.output.bytes - current.output.bytes;
@@ -338,7 +346,11 @@ async function main(argv) {
       return EXIT.ok;
     }
     await prepare(s.eligible, { esbuild: arg('--esbuild') });
-    console.log(json ? JSON.stringify({ ...s, check: 'clean' }) : 'clean update');
+    console.log(
+      json
+        ? JSON.stringify({ ...s, check: 'clean build (no runtime gates run)' })
+        : 'clean build: bundle and API checks passed (runtime gates not run)'
+    );
     return EXIT.ok;
   }
 

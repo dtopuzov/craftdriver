@@ -34,8 +34,16 @@ jobs:
           set -e
           cat status.json
           if [ "$code" = 10 ]; then echo "update=true" >> "$GITHUB_OUTPUT"; elif [ "$code" != 0 ]; then exit "$code"; fi
-          echo "verdict=$(jq -r .verdict status.json)" >> "$GITHUB_OUTPUT"
+          verdict=$(jq -r .verdict status.json)
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
           echo "eligible=$(jq -r .eligible status.json)" >> "$GITHUB_OUTPUT"
+          # A registry/network failure already exited non-zero above. An
+          # unresolved version policy is persistent and needs a person, so it
+          # gets an issue too instead of a quiet green run.
+          if [ "$verdict" = policy-unresolved ]; then
+            echo "::warning::chromium-bidi version policy unresolved; see status.json"
+            echo "unresolved=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Dry-run the update
         id: check
@@ -53,6 +61,27 @@ jobs:
             *) echo "kind=needs mapper-update skill: check failed (exit $code)" >> "$GITHUB_OUTPUT" ;;
           esac
 
+      - name: Open or update the issue for an unresolved policy
+        if: steps.status.outputs.unresolved == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh label create mapper-update --color 0E8A16 --description 'Vendored chromium-bidi mapper' 2>/dev/null || true
+          title="chromium-bidi version policy unresolved"
+          {
+            echo "The watch could not pick an eligible chromium-bidi version: either the latest"
+            echo "puppeteer-core pin is unknown, or it is more than 2 majors ahead of Chrome Stable."
+            echo "No update is attempted until this is resolved by a person (see the \`mapper-update\` skill)."
+            echo
+            echo '```json'; cat status.json; echo '```'
+          } > body.md
+          existing=$(gh issue list --label mapper-update --state open --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --title "$title" --body-file body.md
+          else
+            gh issue create --title "$title" --label mapper-update --body-file body.md
+          fi
+
       - name: Open or update the issue
         if: steps.status.outputs.update == 'true'
         env:
@@ -69,7 +98,7 @@ jobs:
             echo
             echo '```json'; cat status.json; echo '```'
             echo
-            echo '<details><summary>--check-only output</summary>'
+            echo '<details><summary>--check-only output (build and API checks only; browser gates run in the real update)</summary>'
             echo; echo '```'; cat check.log; echo '```'; echo '</details>'
           } > body.md
           existing=$(gh issue list --label mapper-update --state open --json number --jq '.[0].number')
