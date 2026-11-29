@@ -211,7 +211,15 @@ export async function launchChrome(opts: ChromeLaunchOptions): Promise<LaunchedC
     // the profile after it was removed. Kill if it doesn't exit in time.
     if (running() && devtoolsUrl) {
       await requestBrowserClose(devtoolsUrl, CHROME_GRACEFUL_CLOSE_TIMEOUT_MS);
-      await Promise.race([exited, sleep(CHROME_GRACEFUL_CLOSE_TIMEOUT_MS)]);
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, CHROME_GRACEFUL_CLOSE_TIMEOUT_MS);
+      });
+      try {
+        await Promise.race([exited, timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
     }
     const forced = running();
     if (forced) {

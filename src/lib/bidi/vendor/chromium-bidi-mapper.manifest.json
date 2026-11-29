@@ -25,8 +25,8 @@
     "source": "hybrid suites passed on Chrome for Testing 140, 145, 150, 155, 157, 158, 159 and Chrome 156 (macOS x64, 2026-11-01)"
   },
   "output": {
-    "bytes": 422476,
-    "sha256": "e18b8f95b1c7a9be2032f354a5555083d32d5988fbb66cf13c24247ca93f2eb3"
+    "bytes": 422765,
+    "sha256": "3d7987cefe767c07ffcc3f4104912d0ba2307399be5ca16e681ff9c6049413e2"
   },
   "apiFingerprint": "ccc8951c8f133b43d8a1332dbbf116df13c179f9116b57b1c8b64c52fb240e26"
 }

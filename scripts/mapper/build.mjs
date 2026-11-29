@@ -138,8 +138,41 @@ export async function buildMapper(manifest) {
   });
 }
 
+/** Backport the upstream fix while Puppeteer's eligible pin predates it. */
+function backportPopupRealmFix(dir, manifest) {
+  if (manifest.chromiumBidi.version !== '157.0.8090-0') return;
+
+  // https://github.com/GoogleChromeLabs/chromium-bidi/commit/eb1badde849e47fdcd3c7dcb7e1c4a3dc221d015
+  const file = path.join(
+    dir,
+    'node_modules',
+    SRC,
+    'bidiMapper/modules/context/BrowsingContextImpl.js'
+  );
+  const source = fs.readFileSync(file, 'utf8');
+  const anchor = 'params.frame.unreachableUrl, params.type);';
+  if (source.split(anchor).length !== 2) {
+    throw new Error('Popup realm backport no longer matches the pinned mapper source');
+  }
+  const patch = [
+    anchor,
+    '            // A same-site popup can commit without replacing its default realm.',
+    '            if (!this.#defaultRealmDeferred.isFinished) {',
+    '                const realms = this.#realmStorage.findRealms({',
+    '                    browsingContextId: this.id,',
+    '                    sandbox: null,',
+    '                });',
+    '                if (realms.length > 0) {',
+    '                    this.#defaultRealmDeferred.resolve(realms[0]);',
+    '                }',
+    '            }',
+  ].join('\n');
+  fs.writeFileSync(file, source.replace(anchor, patch));
+}
+
 /** The bundle, declarations, manifest and licenses, built with esbuild's `build`. */
 async function bundleWith(build, dir, manifest) {
+  backportPopupRealmFix(dir, manifest);
   const entry = Object.entries(ENTRY_EXPORTS)
     .map(([name, from]) => `export { ${name} } from '${from}';`)
     .join('\n');

@@ -200,6 +200,19 @@ describe.runIf(IS_CHROMIUM)('hybrid launch with real Chrome', () => {
     await browser.find('#result').expect().toContainText('Welcome back');
   });
 
+  it('can evaluate in a same-origin popup after Classic input', async () => {
+    const context = await browser.newContext();
+    try {
+      const opener = await context.newPage({ url: `${EXAMPLES_BASE_URL}/popup.html` });
+      const popup = await context.waitForPage(() => opener.click('#open-popup'));
+      await popup.waitForLoadState('load');
+      await popup.click('#popup-heading');
+      expect(await popup.evaluate(() => document.title)).toBe('Popup Target');
+    } finally {
+      await context.close();
+    }
+  });
+
   it('shows dialogs to both onDialog (BiDi) and the Classic alert API', async () => {
     await browser.navigateTo(`${EXAMPLES_BASE_URL}/dialogs.html`);
     let handled = '';

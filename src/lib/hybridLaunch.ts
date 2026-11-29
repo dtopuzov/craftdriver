@@ -18,6 +18,7 @@ import { Driver } from './driver.js';
 import { findChromeBinary, invalidateChromeDriverAutoResolutionCache } from './driverManager.js';
 import { isChromeDriverVersionMismatch } from './builder.js';
 import { CraftdriverError, ErrorCode } from './errors.js';
+import { VERSION_PROBE_TIMEOUT_MS } from './timing.js';
 import type { BiDiTransport } from './bidi/transport.js';
 import { startInProcessMapper } from './bidi/inProcessMapper.js';
 import manifest from './bidi/vendor/chromium-bidi-mapper.manifest.json' with { type: 'json' };
@@ -174,9 +175,12 @@ export interface HybridLaunch {
 async function inspectChrome(
   chrome: LaunchedChrome
 ): Promise<{ major?: number; initialTab?: string }> {
+  const signal = AbortSignal.timeout(VERSION_PROBE_TIMEOUT_MS);
   const get = async <T>(path: string): Promise<T | undefined> => {
     try {
-      return (await (await fetch(`http://${chrome.debuggerAddress}${path}`)).json()) as T;
+      const response = await fetch(`http://${chrome.debuggerAddress}${path}`, { signal });
+      if (!response.ok) return undefined;
+      return (await response.json()) as T;
     } catch {
       return undefined;
     }
@@ -211,6 +215,9 @@ function checkChromeVersion(major: number | undefined, input: HybridLaunchInput)
   if (input.forced) return;
   const range = mapperChromeRange();
   const verdict = chromeVersionVerdict(major, range);
+  if (verdict === 'unknown') {
+    throw new HybridUnavailableError('could not determine the Chrome version');
+  }
   if (verdict === 'older' || verdict === 'newer') {
     throw new HybridUnavailableError(
       `Chrome ${major} is outside the Chrome versions verified for hybrid launch (${range.min}-${range.max})`

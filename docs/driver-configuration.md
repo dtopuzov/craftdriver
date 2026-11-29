@@ -294,10 +294,10 @@ instead, as it always did, when:
   launched itself), or `args` set their own `--remote-debugging-*` endpoint
   or `--user-data-dir` profile (chromedriver applies `downloadsDir` to an
   existing profile);
-- the installed Chrome is outside the versions this craftdriver release was
-  tested with (currently Chrome 140 to 159). The bundled mapper speaks
-  WebDriver BiDi to craftdriver but Chrome's own DevTools protocol to the
-  browser, so support is per Chrome version; CI reruns the tests weekly on
+- craftdriver cannot determine the Chrome version, or it is outside the versions
+  this release was tested with (currently Chrome 140 to 159). The bundled mapper
+  speaks WebDriver BiDi to craftdriver and Chrome's DevTools protocol to the
+  browser. Support is per Chrome version. CI reruns the tests weekly on
   the oldest supported version and the current Stable, Beta and Dev builds.
   After a Chrome update, a newer craftdriver release restores the hybrid
   launch;

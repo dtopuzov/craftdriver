@@ -7076,6 +7076,15 @@ var BrowsingContextImpl = class {
         params.frame.unreachableUrl,
         params.type
       );
+      if (!this.#defaultRealmDeferred.isFinished) {
+        const realms = this.#realmStorage.findRealms({
+          browsingContextId: this.id,
+          sandbox: null
+        });
+        if (realms.length > 0) {
+          this.#defaultRealmDeferred.resolve(realms[0]);
+        }
+      }
       this.#deleteAllChildren();
       this.#documentChanged(params.frame.loaderId);
       if (params.type === "BackForwardCacheRestore") {

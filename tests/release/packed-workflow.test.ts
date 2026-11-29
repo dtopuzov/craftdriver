@@ -54,6 +54,15 @@ function hashOf(path: string): string {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
+function npm(args: string[], cwd: string, timeout: number): string {
+  const npmCli = process.env.npm_execpath;
+  return execFileSync(npmCli ? process.execPath : 'npm', npmCli ? [npmCli, ...args] : args, {
+    cwd,
+    encoding: 'utf8',
+    timeout,
+  });
+}
+
 /** Run the packed CLI in the consumer project. Returns stdout. */
 function run(args: string[], opts: { allowFailure?: boolean } = {}): string {
   try {
@@ -86,11 +95,7 @@ describe('packed CLI and skill', () => {
     mkdirSync(consumer, { recursive: true });
 
     // 1. The actual artifact a user installs.
-    const packed = execFileSync('npm', ['pack', '--pack-destination', workspace], {
-      cwd: REPO,
-      encoding: 'utf8',
-      timeout: 300_000,
-    })
+    const packed = npm(['pack', '--pack-destination', workspace], REPO, 300_000)
       .trim()
       .split('\n')
       .pop() as string;
@@ -108,11 +113,7 @@ describe('packed CLI and skill', () => {
       writeFileSync(target, content);
     }
 
-    execFileSync('npm', ['install', tarball, '--no-audit', '--no-fund'], {
-      cwd: consumer,
-      encoding: 'utf8',
-      timeout: 600_000,
-    });
+    npm(['install', tarball, '--no-audit', '--no-fund'], consumer, 600_000);
 
     cli = join(consumer, 'node_modules', 'craftdriver', 'bin', 'craftdriver.mjs');
     env = {
@@ -140,6 +141,43 @@ describe('packed CLI and skill', () => {
     expect(existsSync(cli)).toBe(true);
     expect(run(['--help'])).toContain('craftdriver');
   });
+
+  it('lets Node exit naturally after hybrid Chrome quit', () => {
+    const testPath = join(consumer, 'chrome-quit.mjs');
+    writeFileSync(testPath, `
+import assert from 'node:assert/strict';
+import { existsSync, writeSync } from 'node:fs';
+import { Browser } from 'craftdriver';
+
+const browser = await Browser.launch({ browserName: 'chrome' });
+const chrome = browser._chrome;
+try {
+  assert.ok(chrome?.pid && existsSync(chrome.userDataDir), 'expected an owned Chrome and profile');
+  await browser.navigateTo('about:blank');
+} finally {
+  await browser.quit();
+}
+const quitAt = performance.now();
+process.once('beforeExit', () => {
+  writeSync(1, JSON.stringify({
+    exitDelayMs: performance.now() - quitAt,
+    pid: chrome.pid,
+    profile: chrome.userDataDir,
+  }));
+});
+`);
+    const result = execFileSync(process.execPath, [testPath], {
+      cwd: consumer,
+      env: { ...env, CRAFTDRIVER_CHROME_LAUNCH_MODE: 'hybrid' },
+      encoding: 'utf8',
+      timeout: 120_000,
+    });
+    const { exitDelayMs, pid, profile } = JSON.parse(result);
+    expect(existsSync(profile)).toBe(false);
+    expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
+    // Measure only the time after quit, with room for scheduling on CI.
+    expect(exitDelayMs, 'milliseconds from quit return to Node beforeExit').toBeLessThan(1_500);
+  }, 120_000);
 
   it('installs the skill without touching any instruction file', () => {
     const before = Object.fromEntries(

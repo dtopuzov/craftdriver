@@ -19,6 +19,10 @@ built-in no-op parser. `devtools-protocol` is types-only and never bundled.
 `chromium-bidi-mapper.manifest.json` records the exact versions, their npm
 integrity hashes, the esbuild version and the output hash.
 
+For mapper 157.0.8090-0, the build applies the upstream
+[popup default-realm fix](https://github.com/GoogleChromeLabs/chromium-bidi/commit/eb1badde849e47fdcd3c7dcb7e1c4a3dc221d015)
+before bundling. The hybrid launch tests verify popup behavior on later pins.
+
 ## Rules
 
 - `chromium-bidi-mapper.js`, `chromium-bidi-mapper.api.txt`, the manifest and

@@ -99,6 +99,22 @@ describe.runIf(IS_CHROMIUM)('hybrid launch fallback', () => {
     await launchAndCheck('hybrid');
   });
 
+  it('falls back on an unreadable version and rechecks it on the next launch', async () => {
+    const fetch = globalThis.fetch;
+    const probe = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => {
+      if (String(url).endsWith('/json/version')) return Promise.resolve(Response.json({}));
+      return fetch(url, init);
+    });
+    await launchAndCheck('chromedriver');
+    expect(state.mapperStarts).toBe(0);
+
+    process.env.CRAFTDRIVER_CHROME_LAUNCH_MODE = 'hybrid';
+    await launchAndCheck('hybrid');
+    delete process.env.CRAFTDRIVER_CHROME_LAUNCH_MODE;
+    probe.mockRestore();
+    await launchAndCheck('hybrid');
+  });
+
   it('silently uses chromedriver on a Chrome older than the verified range', async () => {
     Object.assign(state, { min: 9998, max: 9999 });
     await launchAndCheck('chromedriver');
