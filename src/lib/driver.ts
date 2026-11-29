@@ -23,6 +23,8 @@ export class Driver {
   /** BiDi WebSocket URL if available */
   public __wsUrl?: string;
   private bidiShadowQueriesSupported = true;
+  /** safaridriver drops early keystrokes unless the field is focused first. */
+  private focusBeforeSendKeys = false;
 
   constructor(
     private endpoint: WebDriverEndpoint,
@@ -54,7 +56,9 @@ export class Driver {
 
   /** Build a Classic element wrapper from a W3C/BiDi shared node id. */
   webElementFromId(elementId: string): WebElement {
-    return new WebElement(this.endpoint, this.sessionId, elementId);
+    return new WebElement(this.endpoint, this.sessionId, elementId, {
+      focusBeforeSendKeys: this.focusBeforeSendKeys,
+    });
   }
 
   /** Build an internal Classic shadow-root wrapper from its W3C id. */
@@ -118,6 +122,11 @@ export class Driver {
     const capabilities = (value as any)?.capabilities || (res as any)?.capabilities;
     if (capabilities?.webSocketUrl) {
       driver.__wsUrl = capabilities.webSocketUrl;
+    }
+    // Keyed on the browser the remote end reports (safaridriver answers
+    // "Safari"), so a remote Safari session on a grid is covered too.
+    if (String(capabilities?.browserName ?? '').toLowerCase() === 'safari') {
+      driver.focusBeforeSendKeys = true;
     }
 
     return driver;
