@@ -1161,6 +1161,15 @@ export class Browser {
     run: () => Promise<T>
   ): Promise<T> {
     const actionIndex = this._tracer?.recordAction(name, args, selector);
+    // The pre-action screenshot goes over BiDi while most actions go over
+    // Classic. Firefox runs the two channels independently, so an action that
+    // navigates (navigateTo, a submitting click) can replace the document
+    // mid-capture and the "before" frame is silently lost. Let the capture
+    // finish first. Not applied to chromedriver: the race has not been seen
+    // there, and the wait measured ~60 ms per traced action.
+    if (actionIndex !== undefined && this._browserName === 'firefox') {
+      await this._tracer?.settleCaptures();
+    }
     try {
       const result = await run();
       this._tracer?.recordActionEnd(actionIndex);
