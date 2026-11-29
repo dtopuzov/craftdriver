@@ -8,8 +8,7 @@
  *
  * Variants run round-robin so runner-load drift hits all of them equally:
  *   afterNav       navigateTo → fill → read back           (the failing shape)
- *   afterNavSettle navigateTo → 500 ms pause → fill        (is it page settling?)
- *   refill         navigateTo → fill → fill again, read 2nd (same page, no nav)
+ *   afterNavJsFocus navigateTo → element.focus() via evaluate → fill
  *   afterNavClick  navigateTo → click field → fill         (does focus first help?)
  */
 import { describe, it, beforeAll, afterAll, expect } from 'vitest';
@@ -19,8 +18,8 @@ import { BROWSER_NAME, EXAMPLES_BASE_URL } from './utils';
 const ITERATIONS = Number(process.env.PROBE_ITERATIONS ?? 150);
 const TEXT = 'keyboard-check-0123456789';
 
-type Variant = 'afterNav' | 'afterNavSettle' | 'refill' | 'afterNavClick';
-const VARIANTS: Variant[] = ['afterNav', 'afterNavSettle', 'refill', 'afterNavClick'];
+type Variant = 'afterNav' | 'afterNavJsFocus' | 'afterNavClick';
+const VARIANTS: Variant[] = ['afterNav', 'afterNavJsFocus', 'afterNavClick'];
 
 describe.skipIf(BROWSER_NAME !== 'safari')('safari keystroke probe', () => {
   let browser: Browser;
@@ -42,9 +41,9 @@ describe.skipIf(BROWSER_NAME !== 'safari')('safari keystroke probe', () => {
       for (let i = 0; i < ITERATIONS; i++) {
         for (const variant of VARIANTS) {
           await browser.navigateTo(url);
-          if (variant === 'afterNavSettle') await browser.pause(500);
+          if (variant === 'afterNavJsFocus')
+            await browser.evaluate(() => (document.querySelector('#username') as HTMLElement).focus());
           if (variant === 'afterNavClick') await browser.click('#username');
-          if (variant === 'refill') await browser.fill('#username', 'warmup');
           await browser.fill('#username', TEXT);
           const got = await browser.getValue('#username');
           stats[variant].runs++;
