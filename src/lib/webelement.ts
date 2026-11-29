@@ -107,11 +107,29 @@ if (style(elem, 'position') !== 'fixed') {
 return true;
 `;
 
+// Focus the element unless it already has focus (`getRootNode()` so an element
+// inside a shadow root compares against that root's active element).
+const FOCUS_IF_NOT_ACTIVE = `
+const el = arguments[0];
+if (el.getRootNode().activeElement !== el) el.focus();
+`;
+
+/** Per-session behavior a `Driver` stamps on every element it hands out. */
+export interface WebElementOptions {
+  /**
+   * Focus the element from script before Element Send Keys. safaridriver can
+   * start typing before a field it focuses itself is ready for input and drop
+   * keystrokes; a field that already has focus does not.
+   */
+  focusBeforeSendKeys?: boolean;
+}
+
 export class WebElement {
   constructor(
     private endpoint: WebDriverEndpoint,
     private sessionId: string,
-    private elementId: string
+    private elementId: string,
+    private options: WebElementOptions = {}
   ) { }
 
   getId(): string {
@@ -148,6 +166,12 @@ export class WebElement {
   }
 
   async sendKeys(text: string): Promise<void> {
+    // W3C Element Send Keys focuses the element itself when it is not the
+    // active element; doing that step first from script is the same focus,
+    // just finished before the first keystroke is dispatched.
+    if (this.options.focusBeforeSendKeys && !process.env.CRAFTDRIVER_PROBE_NO_FOCUS) {
+      await this.executeScript(FOCUS_IF_NOT_ACTIVE, [this.toJSON()]);
+    }
     const client = new HttpClient(this.endpoint);
     const payload: { text: string; value: string[] } = { text, value: text.split('') };
     await client.send({
@@ -351,7 +375,7 @@ export class WebElement {
       .map((v) => {
         const elId = (v as any)?.[W3C_ELEMENT_KEY] || (v as any)?.[LEGACY_ELEMENT_KEY];
         if (!elId) return undefined;
-        return new WebElement(this.endpoint, this.sessionId, elId);
+        return new WebElement(this.endpoint, this.sessionId, elId, this.options);
       })
       .filter(Boolean) as WebElement[];
   }

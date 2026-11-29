@@ -6,20 +6,18 @@
  * 'keybard-check' and 'kyboard-check' — always the first fill after
  * navigateTo().
  *
- * Variants run round-robin so runner-load drift hits all of them equally:
- *   afterNav       navigateTo → fill → read back           (the failing shape)
- *   afterNavJsFocus navigateTo → element.focus() via evaluate → fill
- *   afterNavClick  navigateTo → click field → fill         (does focus first help?)
+ * Round 3: A/B of the library fix (focus before Element Send Keys on Safari)
+ * in one run, round-robin: fixOn = shipped behavior, fixOff = fix disabled.
  */
 import { describe, it, beforeAll, afterAll, expect } from 'vitest';
 import { Browser } from '../src';
 import { BROWSER_NAME, EXAMPLES_BASE_URL } from './utils';
 
-const ITERATIONS = Number(process.env.PROBE_ITERATIONS ?? 150);
+const ITERATIONS = Number(process.env.PROBE_ITERATIONS ?? 200);
 const TEXT = 'keyboard-check-0123456789';
 
-type Variant = 'afterNav' | 'afterNavJsFocus' | 'afterNavClick';
-const VARIANTS: Variant[] = ['afterNav', 'afterNavJsFocus', 'afterNavClick'];
+type Variant = 'fixOn' | 'fixOff';
+const VARIANTS: Variant[] = ['fixOn', 'fixOff'];
 
 describe.skipIf(BROWSER_NAME !== 'safari')('safari keystroke probe', () => {
   let browser: Browser;
@@ -41,10 +39,12 @@ describe.skipIf(BROWSER_NAME !== 'safari')('safari keystroke probe', () => {
       for (let i = 0; i < ITERATIONS; i++) {
         for (const variant of VARIANTS) {
           await browser.navigateTo(url);
-          if (variant === 'afterNavJsFocus')
-            await browser.evaluate(() => (document.querySelector('#username') as HTMLElement).focus());
-          if (variant === 'afterNavClick') await browser.click('#username');
-          await browser.fill('#username', TEXT);
+          if (variant === 'fixOff') process.env.CRAFTDRIVER_PROBE_NO_FOCUS = '1';
+          try {
+            await browser.fill('#username', TEXT);
+          } finally {
+            delete process.env.CRAFTDRIVER_PROBE_NO_FOCUS;
+          }
           const got = await browser.getValue('#username');
           stats[variant].runs++;
           if (got !== TEXT) {
@@ -60,7 +60,7 @@ describe.skipIf(BROWSER_NAME !== 'safari')('safari keystroke probe', () => {
           `PROBE ${v}: ${stats[v].drops}/${stats[v].runs} mismatched ${stats[v].samples.slice(0, 10).join(' ')}`
         );
       }
-      expect(stats.afterNav.runs).toBe(ITERATIONS);
+      expect(stats.fixOn.runs).toBe(ITERATIONS);
     },
     60 * 60 * 1000
   );
