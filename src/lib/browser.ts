@@ -3242,10 +3242,15 @@ export class Browser {
       );
       const conn = this.bidiSession!.getConnection();
       const page = await this.activePage();
-      const result = await conn.send<{ data: string }>('browsingContext.captureScreenshot', {
-        context: page.id(),
-        origin: 'document',
-      });
+      // The mapper reads document geometry before capturing. A concurrent
+      // navigation can replace that execution context; retry only the known
+      // realm-disappeared errors, as evaluate() does.
+      const result = await withRealmRetry(() =>
+        conn.send<{ data: string }>('browsingContext.captureScreenshot', {
+          context: page.id(),
+          origin: 'document',
+        })
+      );
       buf = Buffer.from(result.data, 'base64');
     } else if (this.bidiSession?.isConnected()) {
       const conn = this.bidiSession.getConnection();
@@ -3264,21 +3269,23 @@ export class Browser {
               };
             `)
           : undefined;
-      const result = await conn.send<{ data: string }>('browsingContext.captureScreenshot', {
-        context: page.id(),
-        origin: 'viewport',
-        ...(clip
-          ? {
-              clip: {
-                type: 'box',
-                x: 0,
-                y: 0,
-                width: clip.width,
-                height: clip.height,
-              },
-            }
-          : {}),
-      });
+      const result = await withRealmRetry(() =>
+        conn.send<{ data: string }>('browsingContext.captureScreenshot', {
+          context: page.id(),
+          origin: 'viewport',
+          ...(clip
+            ? {
+                clip: {
+                  type: 'box',
+                  x: 0,
+                  y: 0,
+                  width: clip.width,
+                  height: clip.height,
+                },
+              }
+            : {}),
+        })
+      );
       buf = Buffer.from(result.data, 'base64');
     } else {
       const b64 = await this.driver.screenshotBase64();
