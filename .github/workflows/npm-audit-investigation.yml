@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  audit:
+  candidates:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -15,22 +15,53 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-      - name: Record baseline
+      - name: Evaluate release dependency upgrades
         shell: bash
         run: |
-          echo 'AUDIT_BASELINE_BEGIN'
-          npm audit --json || test "$?" -eq 1
-          echo 'AUDIT_BASELINE_END'
-          echo 'AUDIT_RUNTIME_BEGIN'
-          npm audit --omit=dev --json || test "$?" -eq 1
-          echo 'AUDIT_RUNTIME_END'
-      - name: Try compatible upgrades
-        shell: bash
-        run: |
-          npm audit fix --package-lock-only --ignore-scripts --no-fund || test "$?" -eq 1
-          echo 'AUDIT_COMPATIBLE_BEGIN'
-          npm audit --json || test "$?" -eq 1
-          echo 'AUDIT_COMPATIBLE_END'
-          echo 'AUDIT_DIFF_BEGIN'
-          git diff --stat
-          echo 'AUDIT_DIFF_END'
+          set -euo pipefail
+          for package in semantic-release @semantic-release/npm npm tar glob minimatch; do
+            echo "DIST_TAGS $package"
+            npm view "$package" dist-tags --json
+          done
+          npmview="$(npm view npm dist-tags --json)"
+          release="$(npm view semantic-release version)"
+          for candidate in compatible latest next beta scoped; do
+            echo "CANDIDATE_BEGIN $candidate"
+            mkdir "$RUNNER_TEMP/$candidate"
+            cp package.json package-lock.json "$RUNNER_TEMP/$candidate/"
+            (
+              cd "$RUNNER_TEMP/$candidate"
+              node --input-type=module - "$candidate" "$npmview" "$release" <<'NODE'
+          import fs from 'node:fs';
+          const [candidate, npmTags, release] = process.argv.slice(2);
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          pkg.devDependencies['semantic-release'] = '^' + release;
+          const overrides = pkg.overrides ??= {};
+          if (candidate === 'scoped') {
+            overrides.npm = { tar: '^8.0.2', glob: '^14.0.6', minimatch: '^11.0.10' };
+          } else if (candidate !== 'compatible') {
+            const tag = JSON.parse(npmTags)[candidate];
+            if (!tag) process.exit(42);
+            overrides['@semantic-release/npm'] = { npm: tag };
+          }
+          fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+          NODE
+              npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+              npm audit fix --package-lock-only --ignore-scripts --no-fund || test "$?" -eq 1
+              npm audit --json > audit.json || test "$?" -eq 1
+              node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const read = name => JSON.parse(readFileSync(name, 'utf8'));
+          const audit = read('audit.json');
+          if (!audit.metadata) throw new Error('npm audit did not return results');
+          console.log('AUDIT_COUNTS ' + JSON.stringify(audit.metadata.vulnerabilities));
+          console.log('AUDIT_PACKAGES ' + JSON.stringify(Object.values(audit.vulnerabilities).map(({name, severity, nodes}) => ({name, severity, nodes}))));
+          for (const [path, entry] of Object.entries(read('package-lock.json').packages)) {
+            if (/node_modules\/(semantic-release|@semantic-release\/npm|npm|glob|minimatch|tar)$/.test(path)) {
+              console.log('LOCK_ENTRY ' + path + ' ' + entry.version + ' bundled=' + Boolean(entry.inBundle));
+            }
+          }
+          NODE
+            ) || echo "CANDIDATE_ERROR $candidate"
+            echo "CANDIDATE_END $candidate"
+          done
