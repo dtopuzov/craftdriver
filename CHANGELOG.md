@@ -1,3 +1,9 @@
+## [1.13.3](https://github.com/dtopuzov/craftdriver/compare/v1.13.2...v1.13.3) (2026-12-20)
+
+### Bug Fixes
+
+* **deps:** require patched ws 8.23.4 ([#101](https://github.com/dtopuzov/craftdriver/issues/101)) ([6b2d1e9](https://github.com/dtopuzov/craftdriver/commit/6b2d1e9440e4749115db4dac96db5b4070f332c6))
+
 ## [1.13.2](https://github.com/dtopuzov/craftdriver/compare/v1.13.1...v1.13.2) (2026-12-20)
 
 
