@@ -1,0 +1,36 @@
+name: npm audit investigation
+on:
+  push:
+    branches:
+      - chore/npm-audit-hardening
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Record baseline
+        shell: bash
+        run: |
+          echo 'AUDIT_BASELINE_BEGIN'
+          npm audit --json || test "$?" -eq 1
+          echo 'AUDIT_BASELINE_END'
+          echo 'AUDIT_RUNTIME_BEGIN'
+          npm audit --omit=dev --json || test "$?" -eq 1
+          echo 'AUDIT_RUNTIME_END'
+      - name: Try compatible upgrades
+        shell: bash
+        run: |
+          npm audit fix --package-lock-only --ignore-scripts --no-fund || test "$?" -eq 1
+          echo 'AUDIT_COMPATIBLE_BEGIN'
+          npm audit --json || test "$?" -eq 1
+          echo 'AUDIT_COMPATIBLE_END'
+          echo 'AUDIT_DIFF_BEGIN'
+          git diff --stat
+          echo 'AUDIT_DIFF_END'
