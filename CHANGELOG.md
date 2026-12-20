@@ -1,3 +1,10 @@
+## [1.13.2](https://github.com/dtopuzov/craftdriver/compare/v1.13.1...v1.13.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* stabilize BiDi capture, Firefox tracing, and Safari input ([#92](https://github.com/dtopuzov/craftdriver/issues/92)) ([a111807](https://github.com/dtopuzov/craftdriver/commit/a1118077e0658383d080088d160fe7d7cd40e71f))
+
 ## [1.13.1](https://github.com/dtopuzov/craftdriver/compare/v1.13.0...v1.13.1) (2026-08-09)
 
 
