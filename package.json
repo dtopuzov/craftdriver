@@ -100,7 +100,7 @@
     "http-server": "^14.1.1",
     "prettier": "^3.10.1",
     "rimraf": "^6.1.4",
-    "semantic-release": "^25.0.9",
+    "semantic-release": "^26.0.3",
     "typescript": "^6.0.3",
     "vitepress": "^1.6.4",
     "vitest": "^5.1.2"
@@ -108,7 +108,7 @@
   "dependencies": {
     "axe-core": "^4.14.1",
     "pngjs": "7.0.0",
-    "ws": "^8.23.1",
+    "ws": "^8.23.4",
     "yazl": "^3.3.1"
   },
   "overrides": {
