@@ -8,49 +8,28 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['24', '26.13']
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
-      - name: Resolve patched dependency tree
+          node-version: ${{ matrix.node }}
+      - run: npm ci
+      - name: Audit the committed lockfile
+        if: matrix.node == '26.13'
         shell: bash
         run: |
-          set -euo pipefail
-          npm pkg set 'devDependencies.semantic-release=^26.0.3'
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          npm audit fix --package-lock-only --ignore-scripts --no-fund || test "$?" -eq 1
-          git diff --stat
-          echo MANIFEST_BEGIN
-          cat package.json
-          echo MANIFEST_END
-          echo LOCKFILE_BEGIN
-          cat package-lock.json
-          echo LOCKFILE_END
-          sha256sum package.json package-lock.json
-      - name: Install clean dependency tree
-        run: npm ci
-      - name: Audit resolved dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
           echo AUDIT_FINAL_BEGIN
           npm audit --json || test "$?" -eq 1
           echo AUDIT_FINAL_END
-          echo AUDIT_RUNTIME_BEGIN
-          npm audit --omit=dev --json
-          echo AUDIT_RUNTIME_END
-          npm view semantic-release@26.0.3 engines --json
-          npm view @semantic-release/npm@14.0.1 engines --json
-          node --input-type=module <<'NODE'
-          import fs from 'node:fs';
-          for (const name of ['npm', 'npm/node_modules/tar', 'npm/node_modules/glob', 'npm/node_modules/minimatch']) {
-            console.log(name, JSON.parse(fs.readFileSync('node_modules/' + name + '/package.json')).version);
-          }
-          NODE
+          npm audit --omit=dev
       - name: Verify release tooling and prepare a test package
+        if: matrix.node == '26.13'
         shell: bash
         run: |
           set -euo pipefail
@@ -79,6 +58,7 @@ jobs:
       - run: npm run build
       - run: npm run docs:check
       - name: Verify packed release
+        if: matrix.node == '24'
         env:
           HEADLESS: 'true'
         shell: bash
