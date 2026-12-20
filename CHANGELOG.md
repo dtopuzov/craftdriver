@@ -1,3 +1,9 @@
+## [1.13.4](https://github.com/dtopuzov/craftdriver/compare/v1.13.3...v1.13.4) (2026-12-20)
+
+### Bug Fixes
+
+* **deps-dev:** bump the dependencies group with 7 updates ([49dca22](https://github.com/dtopuzov/craftdriver/commit/49dca22c1ad0aa98387072a897f02cf2ab1cac71))
+
 ## [1.13.3](https://github.com/dtopuzov/craftdriver/compare/v1.13.2...v1.13.3) (2026-12-20)
 
 ### Bug Fixes
