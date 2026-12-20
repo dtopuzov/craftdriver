@@ -1,44 +1,31 @@
 version: 2
 
-# Keeping the tooling current is what actually clears dependency advisories
-# here. The findings a plain `npm audit` reports live inside the npm CLI's
-# *bundled* dependencies, which `overrides` cannot rewrite and no local change
-# can fix — they clear when upstream npm ships a release that bundles patched
-# copies. Something has to notice that release; this does, instead of a person
-# re-running `npm audit` and wondering whether anything moved.
+# Batch routine npm and GitHub Actions updates in a single weekly PR.
+multi-ecosystem-groups:
+  dependencies:
+    schedule:
+      interval: weekly
+
 updates:
   - package-ecosystem: npm
     directory: /
-    schedule:
-      interval: weekly
-    # One PR per group rather than per package: the runtime dependencies are
-    # worth looking at individually, everything else is tooling churn that is
-    # better reviewed and merged in a batch.
+    patterns: ['*']
+    multi-ecosystem-group: dependencies
+    # Security updates are grouped separately by ecosystem.
     groups:
-      runtime:
-        patterns:
-          - axe-core
-          - pngjs
-          - ws
-          - yazl
-      tooling:
-        dependency-type: development
-    # typescript-eslint's parser pins a `typescript` peer range that trails the
-    # compiler's own releases (8.69.0 still caps at `<6.1.0`). A grouped major
-    # bump therefore lands a TypeScript the linter cannot accept, and `npm ci`
-    # fails on ERESOLVE before a single check runs — which is exactly how
-    # typescript@7 got in. Majors here need a human to confirm the parser has
-    # caught up first; minors and patches stay automatic.
+      npm-security:
+        applies-to: security-updates
+        patterns: ['*']
+    # TypeScript majors can exceed the parser's supported peer range.
     ignore:
       - dependency-name: typescript
         update-types: ['version-update:semver-major']
-    open-pull-requests-limit: 5
 
   - package-ecosystem: github-actions
     directory: /
-    schedule:
-      interval: monthly
+    patterns: ['*']
+    multi-ecosystem-group: dependencies
     groups:
-      actions:
-        patterns:
-          - '*'
+      actions-security:
+        applies-to: security-updates
+        patterns: ['*']
