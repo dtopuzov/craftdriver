@@ -54,9 +54,15 @@ describe.skipIf(BROWSER_NAME !== 'safari')('Safari Classic-only regression suite
     // own checkSession() would otherwise auto-log-in on load and hide the
     // form this test needs.
     await browser.storage.clearCookies();
-    await browser.navigateTo(`${EXAMPLES_BASE_URL}/login.html`);
-    await browser.fill('#username', 'keyboard-check');
-    expect(await browser.getValue('#username')).toBe('keyboard-check');
+    // The first fill after a navigation is the shape where safaridriver used
+    // to drop early keystrokes ('kyboard-check') — 12-26% of attempts on CI
+    // before fill focused the field itself. Repeat it so a regression fails
+    // this lane reliably instead of once in a few dozen runs.
+    for (let attempt = 1; attempt <= 25; attempt++) {
+      await browser.navigateTo(`${EXAMPLES_BASE_URL}/login.html`);
+      await browser.fill('#username', 'keyboard-check');
+      expect(await browser.getValue('#username'), `attempt ${attempt}`).toBe('keyboard-check');
+    }
   });
 
   it('evaluate() runs a script in the page and returns its value', async () => {

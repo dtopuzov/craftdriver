@@ -1161,6 +1161,15 @@ export class Browser {
     run: () => Promise<T>
   ): Promise<T> {
     const actionIndex = this._tracer?.recordAction(name, args, selector);
+    // The pre-action screenshot goes over BiDi while most actions go over
+    // Classic. Firefox runs the two channels independently, so an action that
+    // navigates (navigateTo, a submitting click) can replace the document
+    // mid-capture and the "before" frame is silently lost. Let the capture
+    // finish first. Not applied to chromedriver: the race has not been seen
+    // there, and the wait measured ~60 ms per traced action.
+    if (actionIndex !== undefined && this._browserName === 'firefox') {
+      await this._tracer?.settleCaptures();
+    }
     try {
       const result = await run();
       this._tracer?.recordActionEnd(actionIndex);
@@ -3242,10 +3251,15 @@ export class Browser {
       );
       const conn = this.bidiSession!.getConnection();
       const page = await this.activePage();
-      const result = await conn.send<{ data: string }>('browsingContext.captureScreenshot', {
-        context: page.id(),
-        origin: 'document',
-      });
+      // The mapper reads document geometry before capturing. A concurrent
+      // navigation can replace that execution context; retry only the known
+      // realm-disappeared errors, as evaluate() does.
+      const result = await withRealmRetry(() =>
+        conn.send<{ data: string }>('browsingContext.captureScreenshot', {
+          context: page.id(),
+          origin: 'document',
+        })
+      );
       buf = Buffer.from(result.data, 'base64');
     } else if (this.bidiSession?.isConnected()) {
       const conn = this.bidiSession.getConnection();
@@ -3264,21 +3278,23 @@ export class Browser {
               };
             `)
           : undefined;
-      const result = await conn.send<{ data: string }>('browsingContext.captureScreenshot', {
-        context: page.id(),
-        origin: 'viewport',
-        ...(clip
-          ? {
-              clip: {
-                type: 'box',
-                x: 0,
-                y: 0,
-                width: clip.width,
-                height: clip.height,
-              },
-            }
-          : {}),
-      });
+      const result = await withRealmRetry(() =>
+        conn.send<{ data: string }>('browsingContext.captureScreenshot', {
+          context: page.id(),
+          origin: 'viewport',
+          ...(clip
+            ? {
+                clip: {
+                  type: 'box',
+                  x: 0,
+                  y: 0,
+                  width: clip.width,
+                  height: clip.height,
+                },
+              }
+            : {}),
+        })
+      );
       buf = Buffer.from(result.data, 'base64');
     } else {
       const b64 = await this.driver.screenshotBase64();

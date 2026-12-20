@@ -54,6 +54,15 @@ function hashOf(path: string): string {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
+function npm(args: string[], cwd: string, timeout: number): string {
+  const npmCli = process.env.npm_execpath;
+  return execFileSync(npmCli ? process.execPath : 'npm', npmCli ? [npmCli, ...args] : args, {
+    cwd,
+    encoding: 'utf8',
+    timeout,
+  });
+}
+
 /** Run the packed CLI in the consumer project. Returns stdout. */
 function run(args: string[], opts: { allowFailure?: boolean } = {}): string {
   try {
@@ -86,11 +95,7 @@ describe('packed CLI and skill', () => {
     mkdirSync(consumer, { recursive: true });
 
     // 1. The actual artifact a user installs.
-    const packed = execFileSync('npm', ['pack', '--pack-destination', workspace], {
-      cwd: REPO,
-      encoding: 'utf8',
-      timeout: 300_000,
-    })
+    const packed = npm(['pack', '--pack-destination', workspace], REPO, 300_000)
       .trim()
       .split('\n')
       .pop() as string;
@@ -108,11 +113,7 @@ describe('packed CLI and skill', () => {
       writeFileSync(target, content);
     }
 
-    execFileSync('npm', ['install', tarball, '--no-audit', '--no-fund'], {
-      cwd: consumer,
-      encoding: 'utf8',
-      timeout: 600_000,
-    });
+    npm(['install', tarball, '--no-audit', '--no-fund'], consumer, 600_000);
 
     cli = join(consumer, 'node_modules', 'craftdriver', 'bin', 'craftdriver.mjs');
     env = {
